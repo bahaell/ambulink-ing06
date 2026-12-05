@@ -1,89 +1,45 @@
 # Plan de déploiement – AmbuLink ING-06
 
-## 1. Présentation
+**Contexte.** Le prototype (API FastAPI + PostgreSQL, lancé avec Docker Compose) fonctionne en local. Ce plan explique comment le déployer en production pour suivre plus de 500 ambulances avec une disponibilité de 99,5 %. Tout ce qui est décrit ici est une **proposition** : seul l'environnement de développement existe aujourd'hui.
 
-Le prototype réalisé avec FastAPI, PostgreSQL et Docker Compose permet de tester le fonctionnement de l'API et son interaction avec la base de données dans un environnement local.
+## 1. Environnements
 
-Pour répondre aux besoins d'une plateforme comme AmbuLink, qui doit suivre les positions GPS de plus de 500 ambulances, une architecture plus évolutive sera nécessaire pour l'environnement de production.
+| Environnement | Outil | Rôle |
+|---|---|---|
+| Développement | Docker Compose | Lancer l'API et PostgreSQL en local et tester les changements. |
+| Staging | Kubernetes (petit cluster) | Copie réduite de la production : tests d'intégration et tests de charge avec k6. |
+| Production | Kubernetes (cloud) | Service réel avec plusieurs réplicas et supervision. |
 
-Ce document présente une proposition de déploiement et les principaux éléments à prévoir pour assurer la disponibilité, la supervision et la montée en charge de la plateforme.
+- **Terraform** crée l'infrastructure (réseau, cluster, base) pour garder des environnements reproductibles.
+- Un pipeline **CI/CD** construit l'image Docker, lance les tests, puis déploie en staging et ensuite en production.
+- **Secrets :** fichier `.env` non versionné en développement ; Kubernetes Secrets (ou un gestionnaire de secrets du cloud) en staging et en production.
 
-## 2. Environnements de déploiement
+## 2. Mise à l'échelle
 
-Je propose de séparer le déploiement en trois environnements :
+- **Charge visée :** 500 ambulances × 1 position toutes les 5 s = **100 mises à jour par seconde**, soit environ 8,6 millions de lignes par jour.
+- **API :** elle est stateless, donc on lance plusieurs réplicas derrière un Load Balancer. Le **HPA** ajuste leur nombre selon le CPU : minimum 2 réplicas pour la disponibilité, maximum limité pour maîtriser les coûts.
+- **Création des tables :** elle doit sortir de l'API et passer dans une migration (Alembic) exécutée une seule fois avant de démarrer plusieurs réplicas.
+- **PostgreSQL :** c'est le point sensible. On ajoute **PgBouncer** pour limiter les connexions quand le nombre de réplicas augmente. L'index sur `(ambulance_id, recorded_at)` est déjà présent. Plus tard : partitionnement par date et suppression des anciennes positions.
+- **Broker (RabbitMQ, Kafka ou NATS) :** 100 insertions par seconde est une charge modérée. On l'ajoute seulement si les tests montrent des pics, ou pour diffuser les positions en temps réel.
+- **Validation :** les tests k6 en staging doivent confirmer la cible de 500 ambulances. Le test actuel (50 ambulances) n'en couvre qu'une partie.
 
-- **Développement :** utilisation de Docker Compose pour lancer l'API et PostgreSQL localement, développer les fonctionnalités et tester les modifications.
-- **Staging :** environnement proche de la production pour vérifier les nouvelles versions, tester les intégrations et effectuer des tests de charge avant leur validation.
-- **Production :** déploiement sur une infrastructure cloud basée sur Kubernetes, avec une configuration adaptée à la disponibilité et à la montée en charge.
+## 3. Supervision
 
-Pour faciliter la gestion de l'infrastructure cloud, Terraform pourra être utilisé pour créer et gérer les ressources nécessaires, comme le réseau, les machines et les services associés à Kubernetes.
+- **Prometheus** collecte les métriques de l'API (requêtes, erreurs 5xx, latence p95), du cluster et de PostgreSQL (`postgres_exporter`). Cela demande d'ajouter un endpoint `/metrics` à l'API.
+- **Grafana** affiche les tableaux de bord. **Alertmanager** envoie les alertes (email ou Slack).
+- **Objectif 99,5 % :** environ 3,6 h d'indisponibilité maximum par mois.
+- **Alertes principales :** `/health` en échec, erreurs 5xx au-dessus de 1 %, p95 au-dessus de 1 s, connexions PostgreSQL presque saturées, disque presque plein.
+- **Aujourd'hui :** seuls les healthchecks Docker existent.
 
-Cette approche permettrait de garder une infrastructure reproductible et de suivre ses modifications à travers des fichiers de configuration versionnés.
+## 4. Sauvegardes et restauration
 
-## 3. Mise à l'échelle
+- Sauvegarde complète quotidienne de PostgreSQL.
+- Archivage continu des journaux WAL pour restaurer à un instant précis (**PITR**).
+- Stockage externe chiffré, dans une autre zone que la base.
+- Test de restauration chaque mois.
+- Objectifs proposés : **RPO ≤ 5 min** et **RTO ≤ 1 h**, à confirmer avec AmbuLink.
+- La réplication améliore la disponibilité, mais ne remplace pas les sauvegardes. Le volume Docker du développement n'est pas une sauvegarde.
 
-Pour supporter plus de 500 ambulances, je propose une API stateless déployée sur plusieurs réplicas derrière un Load Balancer.
+## Sécurité à prévoir en production
 
-Kubernetes permettra de gérer ces réplicas et d'adapter automatiquement leur nombre selon la charge CPU et mémoire grâce au Horizontal Pod Autoscaler (HPA).
-
-Les positions GPS peuvent générer un volume important de requêtes. Par exemple, avec 500 ambulances envoyant une position toutes les 5 secondes, le système doit traiter environ **100 mises à jour par seconde**.
-
-Pour mieux gérer ce flux, un message broker comme RabbitMQ ou Kafka pourra être ajouté si le volume devient important. Il permettra de découpler la réception des positions GPS de leur traitement et de leur stockage, et de mieux absorber les pics de trafic.
-
-PostgreSQL pourra également évoluer vers une configuration haute disponibilité, avec réplication et sauvegardes régulières.
-
-La montée en charge de l'API devra être accompagnée d'une surveillance de la base de données afin d'éviter qu'elle devienne un point de saturation.
-
-## 4. Supervision et disponibilité
-
-Pour suivre l'état de la plateforme et détecter rapidement les problèmes, je propose d'utiliser :
-
-- **Prometheus :** collecte des métriques de l'API, des conteneurs et de la base de données.
-- **Grafana :** création de tableaux de bord pour visualiser les métriques et suivre l'état de la plateforme.
-- **Alerting :** envoi de notifications en cas d'indisponibilité, d'augmentation des erreurs ou de dégradation des performances.
-
-Les principaux indicateurs à surveiller seront :
-
-- Disponibilité de l'API, avec un objectif de 99,5 %.
-- Temps de réponse, notamment la latence p95.
-- Nombre de requêtes reçues et taux d'erreurs HTTP 5xx.
-- Utilisation CPU et mémoire des conteneurs.
-- Nombre de connexions et temps de réponse PostgreSQL.
-- Retard de traitement des messages GPS si un message broker est utilisé.
-
-Les métriques permettront de mieux comprendre le comportement de la plateforme et d'identifier les ressources qui nécessitent une adaptation.
-
-## 5. Sauvegardes et restauration
-
-Les positions GPS représentent des données importantes pour le fonctionnement de la plateforme. Il est donc nécessaire de prévoir une stratégie de sauvegarde et de restauration.
-
-Je propose de mettre en place :
-
-- Des sauvegardes automatiques et régulières de PostgreSQL.
-- La conservation des sauvegardes dans un stockage externe sécurisé.
-- L'activation de l'archivage des journaux WAL pour permettre une restauration à un instant précis (Point-in-Time Recovery).
-- Des tests de restauration réguliers pour vérifier que les sauvegardes sont exploitables.
-
-La réplication de la base de données permettra d'améliorer sa disponibilité, mais elle ne remplace pas les sauvegardes.
-
-## 6. Sécurité
-
-Quelques mesures devront également être prévues pour protéger l'API et les données :
-
-- Mise en place d'une authentification pour identifier les ambulances autorisées à envoyer des positions.
-- Utilisation de HTTPS pour sécuriser les échanges entre les clients et l'API.
-- Gestion des secrets et des paramètres sensibles à travers un service adapté, plutôt que de les stocker directement dans le code source.
-- Limitation des accès à la base de données et aux services internes.
-- Mise à jour régulière des images Docker et analyse des vulnérabilités.
-
-Ces mesures permettront de réduire les risques liés aux accès non autorisés et à l'exposition des données.
-
-## 7. Conclusion
-
-Le prototype réalisé avec Docker Compose permet de valider le fonctionnement de l'API et de PostgreSQL dans un environnement local.
-
-Pour un environnement de production, je propose une architecture basée sur Kubernetes pour gérer les instances de l'API, Terraform pour faciliter le provisionnement de l'infrastructure, ainsi que Prometheus et Grafana pour assurer la supervision.
-
-Une évolution de PostgreSQL vers une configuration haute disponibilité et l'ajout éventuel d'un message broker permettront également de mieux répondre aux besoins de montée en charge.
-
-Cette architecture constitue une proposition d'évolution du prototype. Les composants présentés dans ce document ne sont pas encore implémentés dans la réalisation actuelle.
+HTTPS via un Ingress, authentification des ambulances (clé API ou JWT), accès à la base limité aux pods de l'API (NetworkPolicy), et analyse des vulnérabilités des images Docker.

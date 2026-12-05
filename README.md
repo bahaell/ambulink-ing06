@@ -1,50 +1,52 @@
 # AmbuLink – ING-06
 ## API de suivi de position des ambulances
 
-### 1. Présentation du projet
+### 1. Présentation
 
-Dans le cadre du test technique pour le sujet ING-06, j'ai réalisé un petit prototype d'une API permettant d'enregistrer et de consulter les positions GPS des ambulances.
+Ce projet répond au test technique du sujet ING-06 : un fichier **Docker Compose** pour une API simple et une base de données, accompagné d'un **plan de déploiement d'une page**.
 
-L'objectif est de mettre en place une première version fonctionnelle pour montrer comment une API peut communiquer avec une base de données, tout en utilisant Docker pour faciliter le lancement et l'exécution de l'application.
+J'ai réalisé une petite API REST qui enregistre et consulte les positions GPS des ambulances. Elle utilise PostgreSQL pour le stockage et se lance avec une seule commande Docker Compose.
 
-Le travail réalisé se concentre principalement sur le fonctionnement de l'API, la communication avec PostgreSQL et le déploiement local avec Docker Compose.
+**Contenu du rendu :**
+
+- `docker-compose.yml` : lance l'API et PostgreSQL.
+- `docs/deployment-plan.md` : plan de déploiement (environnements, mise à l'échelle, supervision, sauvegardes).
+- `tests/load-test.js` : test de charge k6 avec 50 ambulances simulées.
+
+Cette version est la version finale du test. Elle fonctionne en local. Les limites connues sont décrites dans la section 10.
 
 ### 2. Technologies utilisées
 
-- **Python / FastAPI :** développement de l'API REST.
-- **PostgreSQL :** stockage des positions GPS des ambulances.
-- **Docker :** création de l'image de l'API et exécution des services dans des conteneurs.
-- **Docker Compose :** configuration et lancement de l'API et de la base de données.
-- **k6 :** réalisation d'un test de charge pour observer le comportement de l'API sous plusieurs requêtes.
+- **Python / FastAPI :** API REST.
+- **PostgreSQL 16 :** stockage des positions GPS.
+- **Docker et Docker Compose :** image de l'API et lancement des deux services.
+- **k6 :** test de charge.
 
-### 3. Architecture du prototype
+### 3. Architecture
 
-Le prototype contient deux services principaux :
+```text
+Client ──► API FastAPI (port 8000) ──► PostgreSQL (port 5432, réseau interne)
+                                          │
+                                   volume postgres_data
+```
 
-- **API :** reçoit les requêtes, valide les coordonnées GPS et communique avec la base de données.
-- **Database :** utilise PostgreSQL pour stocker les positions des ambulances.
-
-Les deux services communiquent à travers un réseau Docker interne. L'API est accessible depuis la machine locale sur le port `8000`, tandis que la base de données n'expose pas directement son port à l'extérieur.
-
-Un volume Docker nommé est également utilisé pour conserver les données PostgreSQL, même lorsque les conteneurs sont arrêtés ou recréés.
+- **API :** reçoit les requêtes, valide les données et communique avec PostgreSQL.
+- **Base de données :** stocke les positions. Son port n'est pas publié sur la machine : seule l'API peut l'atteindre, grâce au réseau Docker interne.
+- **Volume nommé `postgres_data` :** conserve les données quand les conteneurs sont arrêtés ou recréés.
 
 ### 4. Structure du projet
 
 ```text
 ambulink-ing06/
-│
 ├── api/
 │   ├── app/
 │   │   └── main.py
 │   ├── requirements.txt
 │   └── Dockerfile
-│
 ├── docs/
 │   └── deployment-plan.md
-│
 ├── tests/
 │   └── load-test.js
-│
 ├── docker-compose.yml
 ├── .env.example
 ├── .gitignore
@@ -53,87 +55,70 @@ ambulink-ing06/
 
 ### 5. Lancement du projet
 
-#### Prérequis
+**Prérequis :** Git, Docker et Docker Compose (Docker Desktop sous Windows ou macOS).
 
-- Git installé.
-- Docker Desktop installé et démarré.
-- Docker Compose disponible.
-
-#### Étape 1 : Cloner le dépôt
+**Étape 1 : cloner le dépôt.**
 
 ```bash
 git clone https://github.com/bahaell/ambulink-ing06.git
 cd ambulink-ing06
 ```
 
-#### Étape 2 : Préparer les variables d'environnement
+**Étape 2 : créer le fichier `.env`** à partir de l'exemple. Ce fichier contient les paramètres PostgreSQL et n'est pas versionné.
 
-Créer le fichier `.env` à partir du fichier d'exemple :
+```bash
+# Linux / macOS
+cp .env.example .env
+```
 
 ```powershell
+# Windows PowerShell
 Copy-Item .env.example .env
 ```
 
-Le fichier `.env` contient les paramètres nécessaires à la connexion PostgreSQL. Il permet de séparer la configuration du code source.
-
-#### Étape 3 : Construire et démarrer les services
+**Étape 3 : construire et démarrer les services.**
 
 ```bash
 docker compose up --build -d
 ```
 
-Cette commande construit l'image de l'API et démarre les deux services en arrière-plan.
-
-#### Étape 4 : Vérifier l'état des conteneurs
+**Étape 4 : vérifier l'état des conteneurs.**
 
 ```bash
 docker compose ps
 ```
 
-Les deux services disposent d'un healthcheck :
+Les deux services ont un healthcheck et doivent passer à l'état `healthy` :
 
-- PostgreSQL vérifie que la base de données est prête à accepter les connexions.
-- L'API vérifie son endpoint `/health`, qui contrôle également la connexion à PostgreSQL.
+- PostgreSQL vérifie qu'il accepte les connexions.
+- L'API appelle son endpoint `/health`, qui teste aussi la connexion à PostgreSQL.
 
-Les services doivent afficher l'état `healthy` lorsque leurs vérifications réussissent.
-
-#### Étape 5 : Accéder à l'API
-
-La documentation interactive de FastAPI est disponible à l'adresse suivante :
-
-http://localhost:8000/docs
-
-Elle permet de consulter les endpoints et de les tester directement depuis le navigateur.
-
-#### Arrêter les services
-
-Pour arrêter les conteneurs :
+**Étape 5 : tester l'API.** La documentation interactive est disponible sur http://localhost:8000/docs. On peut aussi utiliser `curl` :
 
 ```bash
-docker compose down
+curl -X POST http://localhost:8000/ambulances/AMB-001/location \
+  -H "Content-Type: application/json" \
+  -d '{"latitude": 36.8065, "longitude": 10.1815}'
+
+curl http://localhost:8000/ambulances/AMB-001/location
 ```
 
-Les données PostgreSQL restent conservées dans le volume Docker nommé.
-
-Pour supprimer également le volume et les données qu'il contient :
+**Arrêter les services :**
 
 ```bash
-docker compose down -v
+docker compose down        # arrête les conteneurs, garde les données
+docker compose down -v     # supprime aussi le volume : les données sont perdues
 ```
-
-**Attention :** cette dernière commande supprime définitivement les données stockées dans le volume.
 
 ### 6. Endpoints disponibles
 
 | Méthode | Endpoint | Description |
 |---|---|---|
-| GET | `/health` | Vérifier l'état de l'API et la connexion à la base de données |
-| POST | `/ambulances/{ambulance_id}/location` | Enregistrer une nouvelle position GPS |
-| GET | `/ambulances/{ambulance_id}/location` | Récupérer la dernière position enregistrée |
+| GET | `/health` | État de l'API et de la connexion à la base |
+| POST | `/ambulances/{ambulance_id}/location` | Enregistrer une nouvelle position |
+| GET | `/ambulances/{ambulance_id}/location` | Lire la dernière position enregistrée |
 
-#### Exemple de requête POST
-
-Pour enregistrer la position d'une ambulance, l'API reçoit les coordonnées suivantes :
+**Corps de la requête POST :**
 
 ```json
 {
@@ -142,86 +127,69 @@ Pour enregistrer la position d'une ambulance, l'API reçoit les coordonnées sui
 }
 ```
 
-Exemple d'identifiant : `AMB-001`.
+**Règles de validation :**
 
-L'API vérifie que les coordonnées sont dans les plages valides avant de les enregistrer dans PostgreSQL.
+- `latitude` entre -90 et 90, `longitude` entre -180 et 180.
+- `ambulance_id` : 1 à 50 caractères, avec des lettres, des chiffres, `_` ou `-` (exemple : `AMB-001`).
 
-Lorsqu'une position est enregistrée, une date et une heure sont également sauvegardées.
+**Codes de réponse :** `200` succès, `404` aucune position pour cette ambulance, `422` données invalides, `500` erreur d'enregistrement, `503` base indisponible (sur `/health`).
 
-Pour récupérer la dernière position d'une ambulance, il suffit d'utiliser son identifiant dans l'endpoint GET correspondant.
+La date et l'heure de chaque position sont enregistrées automatiquement (UTC).
 
-### 7. Test de charge avec k6
+### 7. Choix techniques
 
-J'ai également réalisé un test de charge avec k6 afin d'observer le comportement de l'API lorsque plusieurs utilisateurs envoient des positions GPS.
+- **Ordre de démarrage :** `depends_on` avec `service_healthy` démarre l'API seulement quand PostgreSQL est prêt.
+- **Healthcheck de l'API :** il détecte une API bloquée ou une base inaccessible.
+- **Configuration :** les identifiants PostgreSQL viennent de variables d'environnement. Le fichier `.env` est ignoré par Git et `.env.example` sert de modèle.
+- **Dockerfile :** image `python:3.12-slim`. Le fichier `requirements.txt` est copié avant le code pour profiter du cache des couches Docker. L'API tourne avec un **utilisateur non-root** (`appuser`).
+- **Sécurité de l'API :** requêtes SQL paramétrées (pas d'injection SQL), validation Pydantic, transaction avec `rollback` en cas d'erreur.
+- **Base de données :** la table `ambulance_locations` est créée au démarrage de l'API. Un index sur `(ambulance_id, recorded_at DESC, id DESC)` retrouve rapidement la dernière position d'une ambulance.
 
-#### Configuration du test
+### 8. Test de charge avec k6
 
-- 50 utilisateurs virtuels (VUs).
-- Durée du test : 30 secondes.
-- Une requête d'envoi de position GPS toutes les 3 secondes environ par utilisateur.
-- Seuil de taux d'erreur inférieur à 1 %.
-- Temps de réponse p95 inférieur à 1 seconde.
+Le test simule des ambulances qui envoient leur position. Chaque utilisateur virtuel (VU) représente une ambulance (`AMB-1`, `AMB-2`, …).
 
-#### Résultats obtenus
+**Configuration :** 50 ambulances simulées pendant 30 secondes, une position toutes les 3 secondes chacune. Seuils : erreurs < 1 % et p95 < 1 seconde.
+
+**Résultats obtenus :**
 
 | Indicateur | Résultat |
 |---|---:|
-| Utilisateurs virtuels | 50 |
-| Requêtes exécutées | 500 |
+| Ambulances simulées | 50 |
+| Requêtes envoyées | 500 |
 | Requêtes réussies | 100 % |
-| Requêtes échouées | 0 % |
 | Temps de réponse moyen | 32,76 ms |
 | Temps de réponse p95 | 131,68 ms |
 | Temps de réponse maximum | 180,74 ms |
 | Débit moyen | 16,37 requêtes/s |
 
-Les résultats obtenus respectent les seuils définis dans le scénario de test. Aucune requête n'a échoué pendant cette exécution.
+Les deux seuils sont respectés.
 
-Ce test donne une première indication sur le comportement de l'API sous la charge simulée. Il ne permet cependant pas de confirmer que la plateforme peut supporter 500 ambulances en conditions réelles.
+**Lien avec l'objectif du sujet.** Le plan de déploiement vise 500 ambulances avec une position toutes les 5 secondes, soit **100 requêtes par seconde**. Ce test envoie environ 17 requêtes par seconde, c'est-à-dire environ **un sixième de la cible**. Il montre que l'API fonctionne correctement sous cette charge, mais il **ne valide pas** les 500 ambulances.
 
-#### Exécuter le test
-
-Pour reproduire le test, k6 doit être installé sur la machine.
-
-Depuis le dossier du projet, lancer :
+**Lancer le test :** l'application doit déjà tourner (étape 3) et k6 doit être installé.
 
 ```bash
 k6 run tests/load-test.js
 ```
 
-### 8. Quelques choix techniques
+### 9. Plan de déploiement
 
-J'ai utilisé un healthcheck PostgreSQL pour vérifier que la base de données est réellement prête avant le démarrage de l'API.
+Le plan est dans `docs/deployment-plan.md`. Il propose trois environnements (développement, staging, production) et un déploiement sur Kubernetes avec Terraform. Il décrit aussi la mise à l'échelle, la supervision avec Prometheus et Grafana, et les sauvegardes de PostgreSQL. Ce sont des propositions : seul l'environnement de développement avec Docker Compose est réalisé.
 
-Un deuxième healthcheck a été ajouté à l'API pour vérifier son fonctionnement et sa connexion à la base de données.
+### 10. Limites connues
 
-J'ai également utilisé un volume Docker nommé afin de conserver les données PostgreSQL après l'arrêt ou la recréation des conteneurs.
+- **Sécurité :** l'API n'a pas d'authentification, donc tout identifiant valide est accepté. HTTPS n'est pas configuré.
+- **Une seule instance d'API :** si plusieurs instances démarrent en même temps sur une base vide, la création des tables au démarrage peut provoquer des erreurs. En production, il faudrait une migration séparée (Alembic).
+- **Base de données :** un seul PostgreSQL, sans réplication ni sauvegarde automatique. Le volume Docker n'est pas une sauvegarde.
+- **Supervision :** seuls les healthchecks existent. Il n'y a pas d'endpoint `/metrics`, ni Prometheus, ni Grafana.
+- **Volume de données :** la table grandit sans limite. À 100 mises à jour par seconde, cela représente environ 8,6 millions de lignes par jour.
+- **Charge :** la cible de 500 ambulances n'est pas validée (voir la section 8).
+- **Dépendances :** les versions de `requirements.txt` ne sont pas figées, donc le build peut changer avec le temps.
 
-Pour la communication entre les services, l'API utilise le nom du service PostgreSQL comme adresse de connexion au sein du réseau Docker interne.
+### 11. Conclusion
 
-Enfin, les paramètres de connexion à la base de données sont transmis à travers des variables d'environnement afin d'éviter de les écrire directement dans le code source.
-
-### 9. Limites du prototype
-
-Cette réalisation représente une première version destinée à tester le fonctionnement de l'API et de la base de données.
-
-Elle ne couvre pas encore certains aspects nécessaires pour un environnement de production, notamment :
-
-- L'authentification et la sécurisation des communications avec les ambulances.
-- La gestion de plusieurs instances de l'API.
-- La haute disponibilité de la base de données.
-- La supervision complète de l'infrastructure.
-- La gestion d'un volume important de positions GPS.
-
-Ces aspects sont abordés dans le plan de déploiement proposé dans le dossier `docs/`.
-
-### 10. Conclusion
-
-Ce prototype m'a permis de mettre en place une API fonctionnelle, de la connecter à PostgreSQL et de faciliter son lancement avec Docker Compose.
-
-Le test de charge réalisé avec k6 a également permis d'observer son comportement dans un scénario de 50 utilisateurs virtuels.
-
-Pour aller plus loin, une architecture basée sur Kubernetes, avec une API déployée sur plusieurs instances, une base de données hautement disponible et des outils de supervision, pourrait être envisagée pour répondre aux besoins d'une plateforme comme AmbuLink.
+Ce projet livre une API FastAPI connectée à PostgreSQL, lancée avec Docker Compose, un test de charge k6 à 50 ambulances et un plan de déploiement pour la production. Il fonctionne en local et ses limites sont documentées. Le plan de déploiement indique les étapes à suivre pour aller vers 500 ambulances et 99,5 % de disponibilité.
 
 ---
 
