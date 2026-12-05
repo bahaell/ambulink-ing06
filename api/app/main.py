@@ -1,12 +1,14 @@
 
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, Path
 from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker, Session
+
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
@@ -16,10 +18,33 @@ DATABASE_URL = os.getenv(
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False)
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    with engine.begin() as connection:
+        connection.execute(text("""
+            CREATE TABLE IF NOT EXISTS ambulance_locations (
+                id SERIAL PRIMARY KEY,
+                ambulance_id VARCHAR(50) NOT NULL,
+                latitude DOUBLE PRECISION NOT NULL,
+                longitude DOUBLE PRECISION NOT NULL,
+                recorded_at TIMESTAMPTZ NOT NULL
+            )
+        """))
+
+        connection.execute(text("""
+            CREATE INDEX IF NOT EXISTS idx_ambulance_location_latest
+            ON ambulance_locations (ambulance_id, recorded_at DESC, id DESC)
+        """))
+
+    yield
+
+
 app = FastAPI(
     title="AmbuLink API",
     description="API for ambulance GPS location tracking",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan
 )
 
 
@@ -36,20 +61,6 @@ def get_db():
         db.close()
 
 
-@app.on_event("startup")
-def create_tables():
-    with engine.begin() as connection:
-        connection.execute(text("""
-            CREATE TABLE IF NOT EXISTS ambulance_locations (
-                id SERIAL PRIMARY KEY,
-                ambulance_id VARCHAR(50) NOT NULL,
-                latitude DOUBLE PRECISION NOT NULL,
-                longitude DOUBLE PRECISION NOT NULL,
-                recorded_at TIMESTAMPTZ NOT NULL
-            )
-        """))
-
-
 @app.get("/health")
 def health_check(db: Session = Depends(get_db)):
     try:
@@ -64,8 +75,12 @@ def health_check(db: Session = Depends(get_db)):
 
 @app.post("/ambulances/{ambulance_id}/location")
 def update_location(
-    ambulance_id: str,
-    location: LocationInput,
+    ambulance_id: str = Path(
+        min_length=1,
+        max_length=50,
+        pattern=r"^[A-Za-z0-9_-]+$"
+    ),
+    location: LocationInput = ...,
     db: Session = Depends(get_db)
 ):
     try:
@@ -104,7 +119,11 @@ def update_location(
 
 @app.get("/ambulances/{ambulance_id}/location")
 def get_location(
-    ambulance_id: str,
+    ambulance_id: str = Path(
+        min_length=1,
+        max_length=50,
+        pattern=r"^[A-Za-z0-9_-]+$"
+    ),
     db: Session = Depends(get_db)
 ):
     result = db.execute(
