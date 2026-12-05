@@ -19,7 +19,7 @@
 - **Charge visée :** 500 ambulances × 1 position toutes les 5 s = **100 mises à jour par seconde**, soit environ 8,6 millions de lignes par jour.
 - **API :** elle est stateless, donc on lance plusieurs réplicas derrière un Load Balancer. Le **HPA** ajuste leur nombre selon le CPU : minimum 2 réplicas pour la disponibilité, maximum limité pour maîtriser les coûts.
 - **Création des tables :** elle doit sortir de l'API et passer dans une migration (Alembic) exécutée une seule fois avant de démarrer plusieurs réplicas.
-- **PostgreSQL :** c'est le point sensible. On ajoute **PgBouncer** pour limiter les connexions quand le nombre de réplicas augmente. L'index sur `(ambulance_id, recorded_at)` est déjà présent. Plus tard : partitionnement par date et suppression des anciennes positions.
+- **PostgreSQL :** c'est le point sensible. On ajoute **PgBouncer** pour limiter les connexions quand le nombre de réplicas augmente. L'index `idx_ambulance_location_latest` sur `(ambulance_id, recorded_at DESC, id DESC)` est déjà présent. Plus tard : partitionnement par date et suppression des anciennes positions.
 - **Broker (RabbitMQ, Kafka ou NATS) :** 100 insertions par seconde est une charge modérée. On l'ajoute seulement si les tests montrent des pics, ou pour diffuser les positions en temps réel.
 - **Validation :** les tests k6 en staging doivent confirmer la cible de 500 ambulances. Le test actuel (50 ambulances) n'en couvre qu'une partie.
 
