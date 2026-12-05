@@ -48,40 +48,54 @@ ambulink-ing06/
 ### 5. Lancement du projet
 
 **Prérequis :**
+- Git installé.
 - Docker Desktop installé et démarré.
 - Docker Compose disponible.
 
-**Étape 1 :** Créer le fichier `.env` à partir du fichier d'exemple.
+**Étape 1 :** Cloner le dépôt et accéder au projet.
+
+```bash
+git clone https://github.com/bahaell/ambulink-ing06.git
+cd ambulink-ing06
+```
+
+**Étape 2 :** Créer le fichier `.env` à partir du fichier d'exemple.
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-**Étape 2 :** Construire et démarrer les services.
+**Étape 3 :** Construire l'image de l'API et démarrer les services.
 
 ```bash
 docker compose up --build -d
 ```
 
-**Étape 3 :** Vérifier l'état des conteneurs.
+**Étape 4 :** Vérifier que les conteneurs sont bien démarrés.
 
 ```bash
 docker compose ps
 ```
 
-Le service PostgreSQL doit afficher l'état `healthy`.
+Le service PostgreSQL doit afficher l'état `healthy`, ce qui signifie qu'il est prêt à recevoir des connexions.
 
-**Étape 4 :** Accéder à la documentation interactive de l'API.
+**Étape 5 :** Accéder à la documentation interactive de l'API pour tester les endpoints.
 
 http://localhost:8000/docs
 
-Pour arrêter les services :
+**Pour arrêter les services :**
 
 ```bash
 docker compose down
 ```
 
-Les données PostgreSQL sont conservées dans un volume Docker nommé. Pour les supprimer également, il faut utiliser `docker compose down -v`.
+Les données PostgreSQL sont conservées dans un volume Docker nommé, même après l'arrêt des conteneurs.
+
+Pour supprimer également ce volume et les données qu'il contient :
+
+```bash
+docker compose down -v
+```
 
 ### 6. Endpoints disponibles
 
